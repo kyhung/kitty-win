@@ -2052,3 +2052,29 @@ func TestPlaceholderDiacriticsZeroWidth(t *testing.T) {
 		}
 	}
 }
+
+func TestTmuxPassthroughChunked(t *testing.T) {
+	// A chunked image transfer wrapped in tmux passthrough (as kitten sends
+	// larger images under tmux): every chunk is its own DCS tmux; ... ST and
+	// continuation chunks repeat the action key (a=T) and other keys.
+	s := newTest(20, 10, 0)
+	data := rgba2x2()
+	full := base64.StdEncoding.EncodeToString(data)
+	wrap := func(inner string) string {
+		return "\x1bPtmux;" + strings.ReplaceAll(inner, "\x1b", "\x1b\x1b") + "\x1b\\"
+	}
+	half := len(full) / 2
+	half -= half % 4
+	writeStrs(s, wrap(fmt.Sprintf("\x1b_Ga=T,q=2,f=32,s=2,v=2,i=3,U=1,c=1,r=1,m=1;%s\x1b\\", full[:half])))
+	writeStrs(s, wrap(fmt.Sprintf("\x1b_Ga=T,q=2,m=0;%s\x1b\\", full[half:])))
+	imgs := s.Images()
+	if len(imgs) != 1 {
+		t.Fatalf("tmux chunked: images = %d, want 1", len(imgs))
+	}
+	if imgs[0].ID != 3 || !bytes.Equal(imgs[0].Pix, data) {
+		t.Fatalf("tmux chunked image = %+v", imgs[0])
+	}
+	if !imgs[0].Placeholder {
+		t.Fatal("tmux chunked image not marked placeholder")
+	}
+}

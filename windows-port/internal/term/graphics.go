@@ -293,8 +293,15 @@ func (*gfxCmdError) Error() string { return "malformed graphics command" }
 // ---------------------------------------------------------------------------
 
 func (s *Screen) gfxTransmit(g gfxCommand, payload []byte) {
-	// A continuation chunk (no action key) continues the active load.
-	if g.action == 0 && s.gfx.active {
+	// A chunk of an in-progress direct transfer continues the active load.
+	// Clients (e.g. kitten icat) repeat the action key (a=T) and other keys on
+	// every chunk, so continuation is decided by an active load, not by the
+	// absence of an action key (kitty: `tt == 'd' && currently_loading`).
+	tt := g.transm
+	if tt == 0 {
+		tt = 'd'
+	}
+	if tt == 'd' && s.gfx.active && g.action != 'q' {
 		s.gfxAddChunk(payload, g.quiet)
 		if g.more != 1 {
 			s.gfxFinishLoad()
@@ -318,10 +325,6 @@ func (s *Screen) gfxTransmit(g gfxCommand, payload []byte) {
 	default:
 		s.gfxFailLoad("ENOTSUPPORTED")
 		return
-	}
-	tt := g.transm
-	if tt == 0 {
-		tt = 'd'
 	}
 	switch tt {
 	case 's', 't':
