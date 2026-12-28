@@ -1,0 +1,6 @@
+# build artifacts (rebuilt by build.sh)
+dist/KittyWin/kitty.exe
+dist/KittyWin/kitty-wsl.exe
+dist/*.zip
+internal/ui/kittywin-bridge-linux-amd64
+.tmp/
