@@ -116,6 +116,15 @@ func boolToMode(b bool) int {
 // answered; everything else (+q remote control, =1s/=2s pending mode, @kitty
 // remote control) is ignored, as in kitty.
 func (s *Screen) handleDCS(payload []byte) {
+	// tmux passthrough: "DCS tmux; <inner sequence with ESC doubled> ST".
+	// The parser has already collapsed the doubled ESCs, so re-feed the inner
+	// sequence (normally an APC graphics command) through the normal parser.
+	if len(payload) > 5 && string(payload[:5]) == "tmux;" {
+		inner := make([]byte, len(payload)-5)
+		copy(inner, payload[5:])
+		s.writeBytes(inner)
+		return
+	}
 	if len(payload) < 2 {
 		return
 	}

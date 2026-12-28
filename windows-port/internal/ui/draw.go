@@ -316,7 +316,9 @@ func (w *OSWindow) drawPane(p *Pane, r paneRect) {
 	// image id in their foreground colour; the image is drawn across the
 	// bounding box of all such cells for that id.
 	ph := map[uint32]*phBox{}
+	var lastID uint32
 	for row := 0; row < rows; row++ {
+		lastID = 0
 		lineIdx := topLine + row
 		if lineIdx < 0 || lineIdx >= scr.TotalLines() {
 			continue
@@ -325,9 +327,24 @@ func (w *OSWindow) drawPane(p *Pane, r paneRect) {
 		for col := 0; col < cols && col < len(ln.Cells); col++ {
 			c := ln.Cells[col]
 			if c.Rune != 0x10EEEE {
+				lastID = 0
 				continue
 			}
 			id := placeholderImageID(c.Attr.FG)
+			// The most significant byte of the image id is carried by the
+			// third combining mark (row and column are the first two). Cells
+			// without it inherit the value from the placeholder to the left
+			// (kitty's unicode placeholder inheritance rules).
+			if len(c.Combining) >= 3 {
+				if v := term.PlaceholderDiacriticValue(c.Combining[2]); v >= 0 {
+					id |= uint32(v) << 24
+				} else if lastID != 0 && (lastID&0xFFFFFF) == id&0xFFFFFF {
+					id |= lastID & 0xFF000000
+				}
+			} else if lastID != 0 && (lastID&0xFFFFFF) == id&0xFFFFFF {
+				id |= lastID & 0xFF000000
+			}
+			lastID = id
 			if id == 0 {
 				continue
 			}

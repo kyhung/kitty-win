@@ -1297,15 +1297,19 @@ func TestGraphicsTransmitPlace(t *testing.T) {
 	if x, y := s.Cursor(); x != 7 || y != 4 {
 		t.Fatalf("cursor after place = %d,%d want 7,4", x, y)
 	}
-	// query the image
-	writeStrs(s, "\x1b_Ga=q,i=7\x1b\\")
+	// query the image: loads and validates the data, answers OK, and does not
+	// store anything nor replace the existing image
+	writeStrs(s, fmt.Sprintf("\x1b_Ga=q,i=7,f=32,s=2,v=2;%s\x1b\\", b64))
 	if r := mustResponses(t, s); r != "\x1b_Gi=7;OK\x1b\\" {
 		t.Fatalf("query response = %q", r)
 	}
-	// query missing image -> no response
-	writeStrs(s, "\x1b_Ga=q,i=99\x1b\\")
-	if r := mustResponses(t, s); r != "" {
-		t.Fatalf("missing query response = %q", r)
+	if imgs := s.Images(); len(imgs) != 1 || imgs[0].ID != 7 || imgs[0].W != 2 {
+		t.Fatalf("query disturbed stored images: %d", len(imgs))
+	}
+	// a query with bad data answers an error
+	writeStrs(s, "\x1b_Ga=q,i=99,f=32,s=3,v=3;AAAA\x1b\\")
+	if r := mustResponses(t, s); !strings.Contains(r, "EINVAL") {
+		t.Fatalf("bad query response = %q", r)
 	}
 	// put with explicit placement size and C=1 (no cursor move)
 	writeStrs(s, "\x1b[1;1H\x1b_Ga=p,i=7,c=3,r=2,C=1,p=3\x1b\\")
@@ -1948,5 +1952,103 @@ func TestImageSeqChangesOnRetransmit(t *testing.T) {
 	}
 	if imgs[0].Pix[1] != 255 || imgs[0].Pix[0] != 0 {
 		t.Fatalf("second image pix = %v (not replaced)", imgs[0].Pix[:4])
+	}
+}
+
+func TestGraphicsQueryRespondsOK(t *testing.T) {
+	// kitten icat's support detection: a=q with i=, f=24, s=1, v=1, t=d and a
+	// 3-byte payload must answer OK (and leave no image behind).
+	s := newTest(20, 10, 0)
+	writeStrs(s, "\x1b_Gi=1,a=q,f=24,s=1,v=1,t=d,S=3;MTIz\x1b\\")
+	if r := mustResponses(t, s); r != "\x1b_Gi=1;OK\x1b\\" {
+		t.Fatalf("query response = %q want OK", r)
+	}
+	if imgs := s.Images(); len(imgs) != 0 {
+		t.Fatalf("query left %d images behind", len(imgs))
+	}
+	// A query for an unsupported transmission type answers an error.
+	writeStrs(s, "\x1b_Gi=2,a=q,f=24,s=1,v=1,t=t,S=3;MTIz\x1b\\")
+	if r := mustResponses(t, s); !strings.Contains(r, "ENOTSUPPORTED") {
+		t.Fatalf("t=t query response = %q want ENOTSUPPORTED", r)
+	}
+	// Invalid data size answers an error.
+	writeStrs(s, "\x1b_Gi=3,a=q,f=24,s=2,v=2,t=d,S=3;MTIz\x1b\\")
+	if r := mustResponses(t, s); !strings.Contains(r, "EINVAL") {
+		t.Fatalf("bad size query response = %q want EINVAL", r)
+	}
+	// Query without an id: kitty cannot address a response (no id), so
+	// nothing is sent.
+	writeStrs(s, "\x1b_Ga=q,f=24,s=1,v=1,t=d,S=3;MTIz\x1b\\")
+	if r := mustResponses(t, s); r != "" {
+		t.Fatalf("id-less query response = %q want none", r)
+	}
+}
+
+func TestGraphicsFeatureQuery(t *testing.T) {
+	s := newTest(20, 10, 0)
+	writeStrs(s, "\x1b_Gi=9,a=q,e=t,t=d,f=24,s=1,v=1,S=3;MTIz\x1b\\")
+	r := mustResponses(t, s)
+	if !strings.HasPrefix(r, "\x1b_Gi=9,e=t") || !strings.HasSuffix(r, ";OK\x1b\\") {
+		t.Fatalf("feature query response = %q", r)
+	}
+	if !strings.Contains(r, ",t=d") || !strings.Contains(r, ",f=24") || !strings.Contains(r, ",S=3") {
+		t.Fatalf("feature query did not echo keys: %q", r)
+	}
+}
+
+func TestTmuxPassthroughGraphics(t *testing.T) {
+	// kitten icat under tmux wraps each graphics APC in DCS tmux; ... ST with
+	// every ESC doubled.
+	s := newTest(20, 10, 0)
+	inner := "\x1b_Ga=q,f=24,s=1,v=1,t=d,S=3,i=1;MTIz\x1b\\"
+	escaped := strings.ReplaceAll(inner, "\x1b", "\x1b\x1b")
+	writeStrs(s, "\x1bPtmux;"+escaped+"\x1b\\")
+	if r := mustResponses(t, s); r != "\x1b_Gi=1;OK\x1b\\" {
+		t.Fatalf("tmux-wrapped query response = %q want OK", r)
+	}
+	// And a tmux-wrapped image transmission must actually store the image.
+	b64 := base64.StdEncoding.EncodeToString(rgba2x2())
+	inner2 := fmt.Sprintf("\x1b_Ga=t,f=32,s=2,v=2,i=7;%s\x1b\\", b64)
+	escaped2 := strings.ReplaceAll(inner2, "\x1b", "\x1b\x1b")
+	writeStrs(s, "\x1bPtmux;"+escaped2+"\x1b\\")
+	if r := mustResponses(t, s); r != "\x1b_Gi=7;OK\x1b\\" {
+		t.Fatalf("tmux-wrapped transmit response = %q", r)
+	}
+	if imgs := s.Images(); len(imgs) != 1 || imgs[0].ID != 7 {
+		t.Fatalf("tmux-wrapped transmit stored %d images", len(imgs))
+	}
+	// A tmux-wrapped query must not clobber the text stream: feed a text byte
+	// after the DCS and check the cursor advanced by one cell.
+	writeStrs(s, "\x1bPtmux;"+escaped+"\x1b\\X")
+	if r := mustResponses(t, s); r != "\x1b_Gi=1;OK\x1b\\" {
+		t.Fatalf("second tmux query response = %q", r)
+	}
+	if x, _ := s.Cursor(); x != 1 {
+		t.Fatalf("cursor x after wrapped query + text = %d want 1", x)
+	}
+}
+
+func TestPlaceholderDiacritics(t *testing.T) {
+	// U+0305 is row/column 0, U+030D is 1, U+030E is 2; U+A66F encodes 245
+	// (used as the high byte of a 32-bit image id on a placeholder cell).
+	cases := map[rune]int{0x0305: 0, 0x030D: 1, 0x030E: 2, 0x0821: 118, 0xA66F: 245}
+	for r, want := range cases {
+		if got := PlaceholderDiacriticValue(r); got != want {
+			t.Errorf("PlaceholderDiacriticValue(%U) = %d want %d", r, got, want)
+		}
+	}
+	if got := PlaceholderDiacriticValue('A'); got != -1 {
+		t.Errorf("PlaceholderDiacriticValue('A') = %d want -1", got)
+	}
+}
+
+func TestPlaceholderDiacriticsZeroWidth(t *testing.T) {
+	// Every placeholder diacritic must be zero-width, otherwise a diacritic
+	// that happens to encode a cell's row/column/id byte would be laid out as
+	// a separate cell (which breaks the placeholder grid).
+	for _, r := range placeholderDiacritics {
+		if w := runeWidth(r); w != 0 {
+			t.Errorf("placeholder diacritic %U has width %d, want 0", r, w)
+		}
 	}
 }

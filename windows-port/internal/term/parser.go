@@ -82,6 +82,7 @@ type parser struct {
 	strBuf     []byte
 	strOver    bool // payload exceeded maxStrLen; the sequence is dropped
 	strEscPend bool // an ESC ended the previous input; a following '\\' completes ST
+	tmuxPass   bool // DCS payload is a tmux passthrough ("tmux;..."): ESC is doubled
 
 	// incremental UTF-8 decoding
 	utf8Lead byte // the lead byte of the sequence in progress
@@ -96,6 +97,7 @@ func (p *parser) reset() {
 	p.strBuf = p.strBuf[:0]
 	p.strOver = false
 	p.strEscPend = false
+	p.tmuxPass = false
 	p.utf8Lead = 0
 	p.utf8Need = 0
 	p.utf8CP = 0
@@ -307,6 +309,7 @@ func (s *Screen) consumeEsc(p []byte, i int) int {
 			sp.strBuf = sp.strBuf[:0]
 			sp.strOver = false
 			sp.strEscPend = false
+			sp.tmuxPass = false
 			return i
 		case 'c': // RIS
 			s.hardReset()
@@ -519,6 +522,16 @@ func (s *Screen) consumeString(p []byte, i int) int {
 				sp.state = stNormal
 				return i + 1
 			}
+			if sp.tmuxPass && b == 0x1b {
+				// tmux passthrough: pending ESC + this ESC = one literal ESC.
+				if !sp.strOver && len(sp.strBuf) < maxStrLen {
+					sp.strBuf = append(sp.strBuf, 0x1b)
+				} else {
+					sp.strOver = true
+				}
+				i++
+				continue
+			}
 			// The pending ESC was payload after all.
 			if !sp.strOver && len(sp.strBuf) < maxStrLen {
 				sp.strBuf = append(sp.strBuf, 0x1b)
@@ -537,6 +550,16 @@ func (s *Screen) consumeString(p []byte, i int) int {
 				s.dispatchString()
 				sp.state = stNormal
 				return i + 2
+			}
+			if sp.tmuxPass && i+1 < len(p) && p[i+1] == 0x1b {
+				// tmux passthrough escapes ESC as ESC ESC: store one ESC.
+				if !sp.strOver && len(sp.strBuf) < maxStrLen {
+					sp.strBuf = append(sp.strBuf, 0x1b)
+				} else {
+					sp.strOver = true
+				}
+				i += 2
+				continue
 			}
 			if i+1 == len(p) {
 				// ESC at the very end: it may be the start of an ST that
@@ -561,6 +584,11 @@ func (s *Screen) consumeString(p []byte, i int) int {
 				sp.strOver = true
 			}
 		}
+		// A DCS whose payload begins with "tmux;" is a tmux passthrough: the
+		// inner escape sequence is wrapped with every ESC doubled.
+		if sp.state == stDcs && len(sp.strBuf) == 5 && string(sp.strBuf) == "tmux;" {
+			sp.tmuxPass = true
+		}
 		i++
 	}
 	return i
@@ -574,8 +602,10 @@ func (s *Screen) dispatchString() {
 	kind := sp.state
 	payload := sp.strBuf
 	over := sp.strOver
+	sp.state = stNormal
 	sp.strBuf = sp.strBuf[:0]
 	sp.strOver = false
+	sp.tmuxPass = false
 	if over {
 		return
 	}

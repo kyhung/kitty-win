@@ -58,7 +58,8 @@ type gfxCommand struct {
 	sampling    int // k
 	parentID    uint32
 	parentPlace uint32
-	hints       int // N
+	hints       int  // N
+	reportSup   byte // e=<action>: feature query
 }
 
 // gfxLoad tracks a chunked image transmission in progress.
@@ -100,7 +101,7 @@ func (s *Screen) parseGraphics(data []byte) {
 	case 't', 'T':
 		s.gfxTransmit(g, payload)
 	case 'q':
-		s.gfxQuery(g)
+		s.gfxQuery(g, payload)
 	case 'p':
 		s.gfxPut(g)
 	case 'd':
@@ -270,6 +271,11 @@ func gfxSetKey(g *gfxCommand, key byte, val string) error {
 		g.parentPlace = uint32(uInt())
 	case 'N':
 		g.hints = uInt()
+	case 'e':
+		if len(val) != 1 {
+			return errGfx
+		}
+		g.reportSup = val[0]
 	default:
 		return errGfx
 	}
@@ -649,18 +655,119 @@ func (s *Screen) applyPlacement(g gfxCommand, img *Image, p *Placement) {
 	p.Rows = rows
 }
 
-// gfxQuery implements a=q: answer whether the image exists.
-func (s *Screen) gfxQuery(g gfxCommand) {
+// gfxQuery implements a=q. As in kitty, a query with an image id loads and
+// validates the transmitted data, answers OK (or an error) and then discards
+// the image. This is what clients (e.g. kitten icat) use to detect graphics
+// protocol support. A query carrying e=<action> is a feature query: the
+// terminal echoes the keys it supports for that action.
+func (s *Screen) gfxQuery(g gfxCommand, payload []byte) {
 	if g.id == 0 && g.imageNumber == 0 {
-		return // query without id: no response (kitty)
+		s.gfxResponse(g, "EINVAL:Query graphics command without image id")
+		return
 	}
-	img := s.findImage(g)
-	if img == nil {
-		return // kitty: no response for a missing image
+	if g.reportSup != 0 {
+		s.gfxFeatureQuery(g)
+		return
 	}
-	if g.quiet < 1 {
+	// Remember what (if anything) the query's id refers to: a query must
+	// neither store a new image nor replace an existing one.
+	prev := s.findImage(g)
+	prevID := uint32(0)
+	if prev != nil {
+		prevID = prev.ID
+	}
+	s.gfxTransmit(g, payload) // loads the data, answers OK or an error
+	if prev != nil {
+		s.images[prevID] = prev
+		if g.imageNumber != 0 {
+			s.imageNumbers[g.imageNumber] = prevID
+		}
+	} else if g.id != 0 {
+		delete(s.images, g.id)
+	} else if id, ok := s.imageNumbers[g.imageNumber]; ok {
+		delete(s.images, id)
+		delete(s.imageNumbers, g.imageNumber)
+	}
+	s.bump()
+}
+
+// gfxFeatureQuery implements the e=<action> feature query added in kitty 0.51:
+// reply i=<id>,e=<action>[,supported keys];OK, echoing the non-default keys of
+// the query that this terminal supports for the given action.
+func (s *Screen) gfxFeatureQuery(g gfxCommand) {
+	act := g.reportSup
+	if !strings.ContainsRune("tTqpdfacr", rune(act)) {
 		s.gfxResponseKeys(g, "OK")
+		return
 	}
+	var k strings.Builder
+	k.WriteString(",e=")
+	k.WriteByte(act)
+	echo := func(key byte, v int) {
+		if v != 0 {
+			k.WriteByte(',')
+			k.WriteByte(key)
+			k.WriteByte('=')
+			k.WriteString(itoa(v))
+		}
+	}
+	switch act {
+	case 't', 'T', 'q', 'f':
+		if g.transm != 0 {
+			k.WriteString(",t=")
+			k.WriteByte(g.transm)
+		}
+		if g.compressed {
+			k.WriteString(",o=z")
+		}
+		echo('f', g.format)
+		echo('s', g.dataWidth)
+		echo('v', g.dataHeight)
+		echo('S', g.dataSz)
+		echo('O', g.dataOffset)
+		echo('N', g.hints)
+		if act == 'T' || act == 'f' {
+			if act == 'T' {
+				echo('p', int(g.placementID))
+				echo('x', g.xOffset)
+				echo('y', g.yOffset)
+				echo('w', g.numCols)
+				echo('h', g.numRows)
+				echo('X', g.cellXOffset)
+				echo('Y', g.cellYOffset)
+				echo('c', g.numCols)
+				echo('r', g.numRows)
+				echo('z', int(g.zIndex))
+				echo('C', g.cursorMove)
+				echo('U', g.unicodePl)
+				echo('k', g.sampling)
+				echo('P', int(g.parentID))
+				echo('Q', int(g.parentPlace))
+			}
+		}
+	case 'p':
+		echo('p', int(g.placementID))
+		echo('x', g.xOffset)
+		echo('y', g.yOffset)
+		echo('w', g.numCols)
+		echo('h', g.numRows)
+		echo('X', g.cellXOffset)
+		echo('Y', g.cellYOffset)
+		echo('c', g.numCols)
+		echo('r', g.numRows)
+		echo('C', g.cursorMove)
+		echo('U', g.unicodePl)
+		echo('k', g.sampling)
+		echo('z', int(g.zIndex))
+		echo('P', int(g.parentID))
+		echo('Q', int(g.parentPlace))
+	case 'd':
+		echo('p', int(g.placementID))
+		echo('x', g.xOffset)
+		echo('y', g.yOffset)
+		echo('z', int(g.zIndex))
+	}
+	s.gfxResponseKeysExtra(g, "OK", k.String())
 }
 
 // gfxDelete implements a=d: delete an image and its placements.
@@ -695,6 +802,12 @@ func (s *Screen) gfxResponse(g gfxCommand, msg string) {
 
 // gfxResponseKeys builds "ESC _ G i=..,I=..,p=..;msg ESC \".
 func (s *Screen) gfxResponseKeys(g gfxCommand, msg string) {
+	s.gfxResponseKeysExtra(g, msg, "")
+}
+
+// gfxResponseKeysExtra is gfxResponseKeys with extra keys (e.g. ",e=t,...")
+// appended before the ";msg" part.
+func (s *Screen) gfxResponseKeysExtra(g gfxCommand, msg, extra string) {
 	var b strings.Builder
 	b.WriteString("\x1b_G")
 	if g.id != 0 {
@@ -715,6 +828,7 @@ func (s *Screen) gfxResponseKeys(g gfxCommand, msg string) {
 		b.WriteString("p=")
 		b.WriteString(itoa(int(g.placementID)))
 	}
+	b.WriteString(extra)
 	b.WriteByte(';')
 	b.WriteString(msg)
 	b.WriteString("\x1b\\")

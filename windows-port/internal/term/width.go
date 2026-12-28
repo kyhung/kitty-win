@@ -173,6 +173,9 @@ var combiningRanges = [...][2]rune{
 	{0x17DD, 0x17DD},
 	{0x180B, 0x180E}, // Mongolian variation selectors
 	{0x18A9, 0x18A9},
+	{0x193A, 0x193A}, // Limbu
+	{0x1A17, 0x1A17}, // Buginese vowel sign
+	{0x1A75, 0x1A7C}, // Tai Tham sign/tone marks
 	{0x1AB0, 0x1AFF}, // Combining Diacritical Marks Extended
 	{0x1B00, 0x1B04}, // Balinese
 	{0x1B34, 0x1B34},
