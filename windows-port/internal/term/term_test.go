@@ -2078,3 +2078,34 @@ func TestTmuxPassthroughChunked(t *testing.T) {
 		t.Fatal("tmux chunked image not marked placeholder")
 	}
 }
+
+func TestImageToRGBA(t *testing.T) {
+	// NRGBA: copied verbatim (straight alpha).
+	nr := image.NewNRGBA(image.Rect(0, 0, 2, 1))
+	nr.Pix = []byte{255, 255, 255, 128, 255, 0, 0, 255}
+	w, h, pix := imageToRGBA(nr)
+	if w != 2 || h != 1 || !bytes.Equal(pix, nr.Pix) {
+		t.Fatalf("NRGBA: %d %d %v", w, h, pix)
+	}
+	// RGBA: premultiplied input is un-premultiplied (128*255/128 = 255).
+	rg := image.NewRGBA(image.Rect(0, 0, 1, 1))
+	rg.Pix = []byte{128, 0, 0, 128}
+	_, _, pix = imageToRGBA(rg)
+	if pix[0] != 255 || pix[3] != 128 {
+		t.Fatalf("RGBA un-premultiply: %v want [255 0 0 128]", pix)
+	}
+	// Gray: expanded to opaque RGBA.
+	gr := image.NewGray(image.Rect(0, 0, 1, 1))
+	gr.Pix = []byte{77}
+	_, _, pix = imageToRGBA(gr)
+	if !bytes.Equal(pix, []byte{77, 77, 77, 255}) {
+		t.Fatalf("Gray: %v", pix)
+	}
+	// Paletted with transparency.
+	pl := image.NewPaletted(image.Rect(0, 0, 2, 1), color.Palette{color.NRGBA{0, 255, 0, 255}, color.NRGBA{0, 0, 0, 0}})
+	pl.Pix = []byte{0, 1}
+	_, _, pix = imageToRGBA(pl)
+	if !bytes.Equal(pix, []byte{0, 255, 0, 255, 0, 0, 0, 0}) {
+		t.Fatalf("Paletted: %v", pix)
+	}
+}

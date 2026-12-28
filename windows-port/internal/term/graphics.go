@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"compress/zlib"
 	"encoding/base64"
+	"image"
 	"image/png"
 	"io"
 	"os"
@@ -467,19 +468,7 @@ func (s *Screen) gfxFinishLoad() {
 			s.gfxFailLoad("EILSEQ:Invalid PNG data")
 			return
 		}
-		b := img.Bounds()
-		w, h = b.Dx(), b.Dy()
-		pix = make([]byte, 4*w*h)
-		for y := 0; y < h; y++ {
-			for x := 0; x < w; x++ {
-				r, gg, bb, aa := img.At(b.Min.X+x, b.Min.Y+y).RGBA()
-				i := 4 * (y*w + x)
-				pix[i] = uint8(r >> 8)
-				pix[i+1] = uint8(gg >> 8)
-				pix[i+2] = uint8(bb >> 8)
-				pix[i+3] = uint8(aa >> 8)
-			}
-		}
+		w, h, pix = imageToRGBA(img)
 	default:
 		s.gfxFailLoad("ENOTSUPPORTED")
 		return
@@ -904,4 +893,96 @@ func (s *Screen) removeAllPlacements() {
 	for _, img := range s.images {
 		img.Placements = nil
 	}
+}
+
+// imageToRGBA converts a decoded image to straight-alpha RGBA bytes (the
+// format the renderer uploads), using the concrete image type's Pix slice when
+// possible to avoid a per-pixel At()/RGBA() call.
+func imageToRGBA(img image.Image) (w, h int, pix []byte) {
+	b := img.Bounds()
+	w, h = b.Dx(), b.Dy()
+	pix = make([]byte, 4*w*h)
+	switch im := img.(type) {
+	case *image.NRGBA: // what png.Decode returns for RGBA PNGs (already straight alpha)
+		for y := 0; y < h; y++ {
+			off := (y+b.Min.Y-im.Rect.Min.Y)*im.Stride + (b.Min.X-im.Rect.Min.X)*4
+			copy(pix[y*4*w:(y+1)*4*w], im.Pix[off:off+4*w])
+		}
+		return
+	case *image.RGBA: // premultiplied: un-premultiply to straight alpha
+		for y := 0; y < h; y++ {
+			off := (y+b.Min.Y-im.Rect.Min.Y)*im.Stride + (b.Min.X-im.Rect.Min.X)*4
+			row := im.Pix[off : off+4*w]
+			dst := pix[y*4*w : (y+1)*4*w]
+			for x := 0; x < w; x++ {
+				a := row[4*x+3]
+				if a == 255 {
+					dst[4*x] = row[4*x]
+					dst[4*x+1] = row[4*x+1]
+					dst[4*x+2] = row[4*x+2]
+				} else if a == 0 {
+					dst[4*x], dst[4*x+1], dst[4*x+2] = 0, 0, 0
+				} else {
+					aa := uint32(a)
+					dst[4*x] = uint8(uint32(row[4*x]) * 255 / aa)
+					dst[4*x+1] = uint8(uint32(row[4*x+1]) * 255 / aa)
+					dst[4*x+2] = uint8(uint32(row[4*x+2]) * 255 / aa)
+				}
+				dst[4*x+3] = a
+			}
+		}
+		return
+	case *image.Paletted:
+		pal := make([][4]uint8, len(im.Palette))
+		for i, c := range im.Palette {
+			r, g, bb, a := c.RGBA()
+			if a == 255 {
+				pal[i] = [4]uint8{uint8(r), uint8(g), uint8(bb), 255}
+			} else if a == 0 {
+				pal[i] = [4]uint8{0, 0, 0, 0}
+			} else {
+				pal[i] = [4]uint8{uint8(r * 255 / a), uint8(g * 255 / a), uint8(bb * 255 / a), uint8(a)}
+			}
+		}
+		for y := 0; y < h; y++ {
+			row := im.Pix[(y+b.Min.Y-im.Rect.Min.Y)*im.Stride+(b.Min.X-im.Rect.Min.X):]
+			dst := pix[y*4*w : (y+1)*4*w]
+			for x := 0; x < w; x++ {
+				c := pal[row[x]]
+				dst[4*x] = c[0]
+				dst[4*x+1] = c[1]
+				dst[4*x+2] = c[2]
+				dst[4*x+3] = c[3]
+			}
+		}
+		return
+	case *image.Gray:
+		for y := 0; y < h; y++ {
+			row := im.Pix[(y+b.Min.Y-im.Rect.Min.Y)*im.Stride+(b.Min.X-im.Rect.Min.X):]
+			dst := pix[y*4*w : (y+1)*4*w]
+			for x := 0; x < w; x++ {
+				v := row[x]
+				dst[4*x], dst[4*x+1], dst[4*x+2], dst[4*x+3] = v, v, v, 255
+			}
+		}
+		return
+	}
+	// generic fallback (16-bit, etc.)
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			r, g, bb, a := img.At(b.Min.X+x, b.Min.Y+y).RGBA()
+			i := 4 * (y*w + x)
+			if a == 65535 {
+				pix[i], pix[i+1], pix[i+2], pix[i+3] = uint8(r>>8), uint8(g>>8), uint8(bb>>8), 255
+			} else if a == 0 {
+				pix[i], pix[i+1], pix[i+2], pix[i+3] = 0, 0, 0, 0
+			} else {
+				pix[i] = uint8(r * 65535 / a >> 8)
+				pix[i+1] = uint8(g * 65535 / a >> 8)
+				pix[i+2] = uint8(bb * 65535 / a >> 8)
+				pix[i+3] = uint8(a >> 8)
+			}
+		}
+	}
+	return
 }

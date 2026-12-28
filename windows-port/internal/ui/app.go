@@ -145,6 +145,25 @@ func (a *App) drainPtyData() [][]byte {
 	return out
 }
 
+// requeuePtyData puts unprocessed chunks back at the front of the queue (UI
+// thread only), so a large burst of output cannot monopolise one tick.
+func (a *App) requeuePtyData(chunks [][]byte) {
+	if len(chunks) == 0 {
+		return
+	}
+	a.mu.Lock()
+	rest := make([][]byte, 0, len(chunks)+len(a.pending))
+	rest = append(rest, chunks...)
+	rest = append(rest, a.pending...)
+	total := 0
+	for _, c := range rest {
+		total += len(c)
+	}
+	a.pending = rest
+	a.pendingBytes = total
+	a.mu.Unlock()
+}
+
 // envFor returns the environment variables for a new pane, following kitty's
 // conventions (TERM, COLORTERM, KITTY_* identifiers).
 func (a *App) envFor(paneID int, winID int) []string {

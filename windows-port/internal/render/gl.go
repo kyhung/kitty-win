@@ -168,6 +168,7 @@ type Renderer struct {
 
 	// images (kitty graphics protocol): texture cache + pending quads
 	imgTex     map[uint32]*imgTexture
+	imgUsed    map[uint32]bool // image ids drawn in the current frame
 	imgQuads   []imgQuad
 	imgScissor [4]int32
 }
@@ -246,6 +247,7 @@ func (r *Renderer) Init(hwnd uintptr) error {
 
 	r.glyph = make(map[glyphKey]glyphSlot, 512)
 	r.imgTex = map[uint32]*imgTexture{}
+	r.imgUsed = map[uint32]bool{}
 	r.fonts = &FontSet{}
 
 	// atlas texture: RGBA, white RGB + coverage in alpha
@@ -434,6 +436,7 @@ func (r *Renderer) DrawImage(id uint32, gen uint64, pix []byte, iw, ih int, x, y
 	if iw <= 0 || ih <= 0 || w <= 0 || h <= 0 || len(pix) < iw*ih*4 {
 		return
 	}
+	r.imgUsed[id] = true
 	t, ok := r.imgTex[id]
 	if !ok || t.w != iw || t.h != ih || t.gen != gen {
 		var tex uint32
@@ -488,6 +491,19 @@ func (r *Renderer) flushImages() {
 	glDisable.Call(glTexture2D)
 	glDisableClientState.Call(glTexCoordArray)
 	r.imgQuads = r.imgQuads[:0]
+	// Free textures of images that were not drawn this frame: clients (yazi,
+	// kitten icat) delete and replace preview images constantly, so keeping
+	// every texture ever drawn would leak GPU memory while browsing.
+	for id, t := range r.imgTex {
+		if !r.imgUsed[id] {
+			tex := t.tex
+			glDeleteTextures.Call(1, uintptr(unsafe.Pointer(&tex)))
+			delete(r.imgTex, id)
+		}
+	}
+	for id := range r.imgUsed {
+		delete(r.imgUsed, id)
+	}
 }
 
 func (r *Renderer) flush(v []vert) {

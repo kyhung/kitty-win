@@ -644,8 +644,16 @@ func (w *OSWindow) tick() {
 		return
 	}
 	// drain pty data for all panes
+	feedStart := time.Now()
+	feedBytes := 0
 	chunks := w.app.drainPtyData()
-	for _, chunk := range chunks {
+	for ci, chunk := range chunks {
+		if ci > 0 && time.Since(feedStart) > 5*time.Millisecond {
+			// Keep the UI responsive: parse the rest on the next tick.
+			w.app.requeuePtyData(chunks[ci:])
+			break
+		}
+		feedBytes += len(chunk)
 		// Chunks are tagged with the pane id in the first 4 bytes.
 		if len(chunk) < 4 {
 			continue
@@ -662,6 +670,11 @@ func (w *OSWindow) tick() {
 		}
 	}
 
+	if feedBytes > 0 {
+		if d := time.Since(feedStart); d > 2*time.Millisecond {
+			dbg("tick feed: %d chunks %d bytes in %v", len(chunks), feedBytes, d)
+		}
+	}
 	// panes whose child exited are closed (like kitty does)
 	for _, t := range w.tabs {
 		for _, p := range t.wins {
