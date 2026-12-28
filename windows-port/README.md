@@ -20,3 +20,13 @@ Run: double-click `dist/KittyWin/kitty.exe` (WSL panes, graphics support) or
 
 Status: 9 unit-test groups pass; `tests/verify.sh` runs 12 end-to-end checks on
 a real Windows desktop.
+
+## Icon
+
+The window/exe icon is kitty's logo (`../logo/kitty.png`), converted to a
+multi-resolution `assets/kitty.ico` and embedded with:
+
+    rsrc -ico assets/kitty.ico -o rsrc_windows_amd64.syso
+
+The generated `rsrc_windows_amd64.syso` is committed so `./build.sh` needs no
+resource compiler.

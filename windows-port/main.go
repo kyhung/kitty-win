@@ -14,7 +14,7 @@ import (
 	"kittywin/internal/ui"
 )
 
-const usage = `KittyWin %s - the fast, feature-rich, GPU based terminal (Windows port)
+const usage = `kitty win %s - the fast, feature-rich, GPU based terminal (Windows port)
 
 Usage: kitty.exe [options] [program-to-run ...]
 
@@ -64,7 +64,7 @@ func main() {
 		a := argv[i]
 		switch {
 		case a == "--version":
-			fmt.Printf("KittyWin %s (kitty %s compatible, Windows port)\n", ui.Version, ui.KittyCompatVersion)
+			fmt.Printf("kitty win %s (kitty %s compatible, Windows port)\n", ui.Version, ui.KittyCompatVersion)
 			return
 		case a == "--help" || a == "-h":
 			fmt.Printf(usage, ui.Version)

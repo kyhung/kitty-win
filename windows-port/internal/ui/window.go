@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"math"
+	"runtime"
 	"strings"
 
 	"sync"
@@ -10,6 +11,8 @@ import (
 	"syscall"
 	"time"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 
 	"kittywin/internal/config"
 	"kittywin/internal/render"
@@ -22,10 +25,12 @@ const (
 )
 
 var (
-	classOnce   sync.Once
-	classErr    error
-	hwndWindows = map[uintptr]*OSWindow{}
-	hwndLock    sync.Mutex
+	classOnce      sync.Once
+	classErr       error
+	classBigIcon   uintptr
+	classSmallIcon uintptr
+	hwndWindows    = map[uintptr]*OSWindow{}
+	hwndLock       sync.Mutex
 )
 
 // OSWindow is one top-level Win32 window (kitty calls it an "OS window").
@@ -85,13 +90,17 @@ func registerClass() error {
 	classOnce.Do(func() {
 		hInst, _, _ := pGetModuleHandleW.Call(0)
 		hcursor, _, _ := pLoadCursorW.Call(0, 32512) // IDC_ARROW
+		hicon, hiconSm := appIcons()
+		classBigIcon, classSmallIcon = hicon, hiconSm
 		wc := wndClassExW{
 			cbSize:        uint32(unsafe.Sizeof(wndClassExW{})),
 			style:         0x0003, // CS_HREDRAW | CS_VREDRAW
 			lpfnWndProc:   syscall.NewCallback(wndProc),
 			hInstance:     hInst,
+			hIcon:         hicon,
 			hCursor:       hcursor,
 			lpszClassName: u16(className),
+			hIconSm:       hiconSm,
 		}
 		r, _, e := pRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
 		if r == 0 {
@@ -157,17 +166,21 @@ func newOSWindow(app *App, dir string, title string) (*OSWindow, error) {
 		}
 	}
 	if title == "" {
-		title = "KittyWin"
+		title = AppName
 	}
 
+	clsName := u16(className)
+	winTitle := u16(title)
 	hwnd, _, e := pCreateWindowExW.Call(
 		0,
-		uintptr(unsafe.Pointer(u16(className))),
-		uintptr(unsafe.Pointer(u16(title))),
+		uintptr(unsafe.Pointer(clsName)),
+		uintptr(unsafe.Pointer(winTitle)),
 		uintptr(style|wsVisible),
 		uintptr(sx), uintptr(sy), uintptr(wndW), uintptr(wndH),
 		0, 0, hInst, uintptr(unsafe.Pointer(w)),
 	)
+	runtime.KeepAlive(clsName)
+	runtime.KeepAlive(winTitle)
 	if hwnd == 0 {
 		return nil, fmt.Errorf("CreateWindowExW failed: %v", e)
 	}
@@ -175,6 +188,15 @@ func newOSWindow(app *App, dir string, title string) (*OSWindow, error) {
 	hwndLock.Lock()
 	hwndWindows[hwnd] = w
 	hwndLock.Unlock()
+	// Set the window icons explicitly (WM_SETICON) in addition to the class
+	// icons, so the taskbar and Alt-Tab always show kitty's icon.
+	const wmSetIcon = 0x0080
+	if classBigIcon != 0 {
+		pSendMessageW.Call(hwnd, wmSetIcon, 1, classBigIcon) // ICON_BIG
+	}
+	if classSmallIcon != 0 {
+		pSendMessageW.Call(hwnd, wmSetIcon, 0, classSmallIcon) // ICON_SMALL
+	}
 
 	dpi, _, _ := pGetDpiForWindow.Call(hwnd)
 	if dpi != 0 {
@@ -283,7 +305,8 @@ func wndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 			hwndLock.Lock()
 			hwndWindows[hwnd] = w2
 			hwndLock.Unlock()
-			return 1
+			// Fall through to DefWindowProcW: it applies the window title
+			// (and style) from CREATESTRUCT.
 		}
 	}
 	hwndLock.Lock()
@@ -596,7 +619,7 @@ func (w *OSWindow) onClose() {
 		const mbQuestion = 0x00000020
 		res, _, _ := pMessageBoxW.Call(w.hwnd,
 			uintptr(unsafe.Pointer(u16("Close this window and terminate all running programs?"))),
-			uintptr(unsafe.Pointer(u16("KittyWin"))),
+			uintptr(unsafe.Pointer(u16(AppName))),
 			mbYesNo|mbQuestion)
 		if res != 6 { // IDYES
 			return
@@ -807,4 +830,23 @@ func min(a, b int) int {
 		return a
 	}
 	return b
+}
+
+// appIcons loads the big and small window icons from the executable's own
+// resource (rsrc_windows_amd64.syso embeds kitty's icon), falling back to the
+// stock application icon.
+func appIcons() (big, small uintptr) {
+	var exe [windows.MAX_PATH + 1]uint16
+	if n, _, _ := pGetModuleFileNameW.Call(0, uintptr(unsafe.Pointer(&exe[0])), uintptr(len(exe))); n > 0 && n < uintptr(len(exe)) {
+		pExtractIconExW.Call(uintptr(unsafe.Pointer(&exe[0])), 0,
+			uintptr(unsafe.Pointer(&big)), uintptr(unsafe.Pointer(&small)), 1)
+	}
+	if big == 0 {
+		const idiApplication = 32512
+		big, _, _ = pLoadIconW.Call(0, idiApplication)
+	}
+	if small == 0 {
+		small = big
+	}
+	return big, small
 }

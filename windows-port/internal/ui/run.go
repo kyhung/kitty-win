@@ -28,7 +28,7 @@ func Run(opts Options) int {
 	pSetProcessDpiAwareness.Call(^uintptr(3)) // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 == -4
 	app, err := newApp(opts.ConfigPath, opts.Overrides)
 	if err != nil {
-		messageBox(0, err.Error(), "KittyWin")
+		messageBox(0, err.Error(), AppName)
 		return 1
 	}
 	if len(opts.Args) > 0 {
@@ -63,7 +63,7 @@ func Run(opts Options) int {
 	}
 	w, err := newOSWindow(app, opts.Directory, opts.Title)
 	if err != nil {
-		messageBox(0, err.Error(), "KittyWin")
+		messageBox(0, err.Error(), AppName)
 		return 1
 	}
 	for _, warn := range app.cfg.Warnings {

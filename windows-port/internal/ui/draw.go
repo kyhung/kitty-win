@@ -528,10 +528,10 @@ func (w *OSWindow) drawScrollbar(p *Pane, r paneRect) {
 // updateTitle sets the OS window title from the active pane.
 func (w *OSWindow) updateTitle() {
 	t := w.tab()
-	title := "KittyWin"
+	title := AppName
 	if ut := w.app.userTitle; ut != "" {
 		// -T/--title wins over the console title ConPTY publishes at startup
-		title = ut + " — KittyWin"
+		title = ut + " — " + AppName
 		if tp, err := windows.UTF16PtrFromString(title); err == nil {
 			pSetWindowTextW.Call(w.hwnd, uintptr(unsafe.Pointer(tp)))
 			runtime.KeepAlive(tp)
@@ -541,7 +541,7 @@ func (w *OSWindow) updateTitle() {
 	if t != nil {
 		if p := t.activePane(); p != nil {
 			if s := p.scr.Title(); s != "" {
-				title = s + " — KittyWin"
+				title = s + " — " + AppName
 			}
 		}
 	}
