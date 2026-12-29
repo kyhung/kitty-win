@@ -1541,15 +1541,19 @@ func TestModes(t *testing.T) {
 	if s.ModeApplicationKeypad() {
 		t.Fatal("DECKPNM")
 	}
-	// mouse modes
-	writeStrs(s, "\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h\x1b[?1005h")
+	// mouse modes: a single tracking level (1000 < 1002 < 1003) and a single
+	// reporting protocol, so enabling 1003 also enables drag/click reporting
+	writeStrs(s, "\x1b[?1003h\x1b[?1006h")
 	c, d, m, sgr, u := s.MouseMode()
-	if !c || !d || !m || !sgr || !u {
+	if !c || !d || !m || !sgr || u {
 		t.Fatalf("mouse modes = %v %v %v %v %v", c, d, m, sgr, u)
 	}
-	writeStrs(s, "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1005l")
-	c, d, m, sgr, u = s.MouseMode()
-	if c || d || m || sgr || u {
+	writeStrs(s, "\x1b[?1005h") // switching protocol replaces SGR
+	if c, d, m, sgr, u = s.MouseMode(); !c || !d || !m || sgr || !u {
+		t.Fatalf("after 1005h: mouse modes = %v %v %v %v %v", c, d, m, sgr, u)
+	}
+	writeStrs(s, "\x1b[?1003l\x1b[?1005l")
+	if c, d, m, sgr, u = s.MouseMode(); c || d || m || sgr || u {
 		t.Fatal("mouse modes not reset")
 	}
 	// IRM: insert mode
@@ -2107,5 +2111,56 @@ func TestImageToRGBA(t *testing.T) {
 	_, _, pix = imageToRGBA(pl)
 	if !bytes.Equal(pix, []byte{0, 255, 0, 255, 0, 0, 0, 0}) {
 		t.Fatalf("Paletted: %v", pix)
+	}
+}
+
+func TestMouseTrackingModes(t *testing.T) {
+	s := newTest(20, 10, 0)
+	// kitty has a single mouse tracking level: enabling one mode selects it,
+	// disabling any of them turns tracking off (MOUSE_MODE macro).
+	steps := []struct {
+		seq      string
+		level    uint8
+		protocol uint8
+	}{
+		{"\x1b[?1000h", 1, 0},
+		{"\x1b[?1002h", 2, 0},
+		{"\x1b[?1003h", 3, 0},
+		{"\x1b[?1000h", 1, 0}, // enabling 1000 overrides any-event
+		{"\x1b[?1003l", 0, 0}, // disabling turns tracking off
+		{"\x1b[?1002h", 2, 0},
+		{"\x1b[?1006h", 2, 2}, // protocol is independent of the level
+		{"\x1b[?1005h", 2, 1},
+		{"\x1b[?1015h", 2, 3},
+		{"\x1b[?1016h", 2, 4},
+		{"\x1b[?1016l", 2, 0},
+		{"\x1b[?1006h", 2, 2},
+		{"\x1b[?1002l", 0, 2},
+	}
+	for _, st := range steps {
+		writeStrs(s, st.seq)
+		lvl, proto := s.MouseTracking()
+		if lvl != st.level || proto != st.protocol {
+			t.Fatalf("%q: level=%d protocol=%d, want %d %d", st.seq, lvl, proto, st.level, st.protocol)
+		}
+		s.TakeResponses()
+	}
+	// DECRQM reports 1 when the queried mode is the active one, 2 otherwise.
+	writeStrs(s, "\x1b[?1002h\x1b[?1002$p")
+	if r := mustResponses(t, s); r != "\x1b[?1002;1$y" {
+		t.Fatalf("DECRQM 1002 while active = %q", r)
+	}
+	writeStrs(s, "\x1b[?1000$p")
+	if r := mustResponses(t, s); r != "\x1b[?1000;2$y" {
+		t.Fatalf("DECRQM 1000 while 1002 active = %q", r)
+	}
+	// XTSAVE / XTRESTORE round-trips the tracking level.
+	writeStrs(s, "\x1b[?1003h\x1b[?1003$s\x1b[?1000h")
+	if lvl, _ := s.MouseTracking(); lvl != 1 {
+		t.Fatalf("after save+1000h level=%d want 1", lvl)
+	}
+	writeStrs(s, "\x1b[?r")
+	if lvl, _ := s.MouseTracking(); lvl != 3 {
+		t.Fatalf("after XTRESTORE level=%d want 3", lvl)
 	}
 }

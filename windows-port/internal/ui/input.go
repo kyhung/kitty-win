@@ -477,65 +477,15 @@ func (w *OSWindow) cellAt(p *Pane, r paneRect, x, y int) (col, row int, ok bool)
 }
 
 // mouseReport encodes a mouse event for the child if mouse reporting is on.
-func (w *OSWindow) mouseReport(p *Pane, col, row, button int, release bool, motion bool, mods keys.Mods) bool {
-	click, drag, motionMode, sgr, utf8enc := p.scr.MouseMode()
-	if !click {
+// px, py are the pixel coordinates inside the pane (used by the SGR-pixels
+// protocol, 1016); button is -1 for motion without a button.
+func (w *OSWindow) mouseReport(p *Pane, col, row, px, py, button int, release bool, motion bool, mods keys.Mods) bool {
+	level, proto := p.scr.MouseTracking()
+	seq, ok := keys.EncodeMouse(level, proto, col, row, px, py, button, release, motion, mods)
+	if !ok {
 		return false
 	}
-	if motion && !motionMode && !drag {
-		return false
-	}
-	btn := button
-	if motion && btn < 0 {
-		btn = 3 // motion without button
-	}
-	b := btn
-	if mods&keys.Shift != 0 {
-		b += 4
-	}
-	if mods&keys.Alt != 0 {
-		b += 8
-	}
-	if mods&keys.Ctrl != 0 {
-		b += 16
-	}
-	if motion {
-		b += 32
-	}
-	x := col + 1
-	y := row + 1
-	var sb strings.Builder
-	if sgr {
-		sb.WriteString("\x1b[<")
-		sb.WriteString(itoa(b))
-		sb.WriteByte(';')
-		sb.WriteString(itoa(x))
-		sb.WriteByte(';')
-		sb.WriteString(itoa(y))
-		if release {
-			sb.WriteByte('m')
-		} else {
-			sb.WriteByte('M')
-		}
-	} else {
-		// X10 encoding: coordinates above 222 are clamped (byte arithmetic)
-		clamp := func(v int) int {
-			if v > 222 {
-				return 222
-			}
-			return v
-		}
-		sb.WriteString("\x1b[M")
-		sb.WriteByte(byte(32 + b))
-		if utf8enc {
-			sb.WriteString(string(rune(32 + clamp(x))))
-			sb.WriteString(string(rune(32 + clamp(y))))
-		} else {
-			sb.WriteByte(byte(32 + clamp(x)))
-			sb.WriteByte(byte(32 + clamp(y)))
-		}
-	}
-	p.writeString(sb.String())
+	p.writeString(seq)
 	return true
 }
 
@@ -550,8 +500,9 @@ func (w *OSWindow) onMouseDown(x, y int, button int, wp uintptr) {
 		return
 	}
 	mods := w.currentMods()
-	if button < 3 && w.mouseReport(p, col, row, button, false, false, mods) {
+	if button < 3 && w.mouseReport(p, col, row, x-r.X, y-r.Y, button, false, false, mods) {
 		w.mouseDown = true
+		w.mouseBtn = button
 		pSetCapture.Call(w.hwnd)
 		return
 	}
@@ -583,6 +534,7 @@ func (w *OSWindow) onMouseDown(x, y int, button int, wp uintptr) {
 		p.sel = selection{active: true, startLine: line, startCol: col2, endLine: line, endCol: col2, dragging: true}
 	}
 	w.mouseDown = true
+	w.mouseBtn = 0
 	pSetCapture.Call(w.hwnd)
 	w.markDirty()
 }
@@ -595,11 +547,9 @@ func abs(v int) int {
 }
 
 func (w *OSWindow) onMouseMove(x, y int, wp uintptr) {
-	if !w.mouseDown {
-		return
-	}
 	p, r, ok := w.paneAt(x, y)
 	if !ok {
+		w.mouseCell[0], w.mouseCell[1] = -1, -1
 		return
 	}
 	col, row, ok := w.cellAt(p, r, x, y)
@@ -607,11 +557,26 @@ func (w *OSWindow) onMouseMove(x, y int, wp uintptr) {
 		return
 	}
 	mods := w.currentMods()
-	_, dragOn, motionOn, _, _ := p.scr.MouseMode()
-	if dragOn || motionOn {
-		if w.mouseReport(p, col, row, -1, false, true, mods) {
-			return
+	level, proto := p.scr.MouseTracking()
+	btn := -1
+	if w.mouseDown {
+		btn = w.mouseBtn
+	}
+	// Any-event tracking (1003) reports motion even without a button; drag
+	// tracking (1002) only while a button is held. Report when the cell
+	// changed (or always for the SGR-pixels protocol), as kitty does.
+	if level >= 3 || (level == 2 && btn >= 0) {
+		if col != w.mouseCell[0] || row != w.mouseCell[1] || proto == 4 {
+			w.mouseCell[0], w.mouseCell[1] = col, row
+			if w.mouseReport(p, col, row, x-r.X, y-r.Y, btn, false, true, mods) {
+				return
+			}
 		}
+	} else {
+		w.mouseCell[0], w.mouseCell[1] = col, row
+	}
+	if !w.mouseDown {
+		return
 	}
 	if p.sel.active && p.sel.dragging {
 		if line, col2, ok := p.globalAt(row, col); ok {
@@ -624,6 +589,7 @@ func (w *OSWindow) onMouseMove(x, y int, wp uintptr) {
 
 func (w *OSWindow) onMouseUp(x, y int, button int, wp uintptr) {
 	w.mouseDown = false
+	w.mouseBtn = -1
 	p, r, ok := w.paneAt(x, y)
 	if !ok {
 		pReleaseCapture.Call()
@@ -632,7 +598,7 @@ func (w *OSWindow) onMouseUp(x, y int, button int, wp uintptr) {
 	col, row, ok := w.cellAt(p, r, x, y)
 	if ok && button < 3 {
 		mods := w.currentMods()
-		if w.mouseReport(p, col, row, button, true, false, mods) {
+		if w.mouseReport(p, col, row, x-r.X, y-r.Y, button, true, false, mods) {
 			pReleaseCapture.Call()
 			return
 		}
@@ -670,14 +636,14 @@ func (w *OSWindow) onMouseWheel(x, y int, delta int) {
 			steps = 1
 		}
 	}
-	click, _, _, _, _ := p.scr.MouseMode()
-	if okc && click {
+	level, _ := p.scr.MouseTracking()
+	if okc && level > 0 {
 		btn := 64
 		if steps < 0 {
 			btn = 65
 		}
 		for i := 0; i < abs(steps); i++ {
-			w.mouseReport(p, col, row, btn, false, false, mods)
+			w.mouseReport(p, col, row, x-r.X, y-r.Y, btn, false, false, mods)
 		}
 		return
 	}

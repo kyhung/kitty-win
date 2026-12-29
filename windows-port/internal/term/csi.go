@@ -296,17 +296,21 @@ func (s *Screen) setModeParam(p int, priv, val bool) {
 	case 66:
 		s.modes.deckpam = val
 	case 1000:
-		s.modes.mouseClick = val
+		s.modes.mouseTracking = boolU8(val, 1)
 	case 1002:
-		s.modes.mouseDrag = val
+		s.modes.mouseTracking = boolU8(val, 2)
 	case 1003:
-		s.modes.mouseMotion = val
+		s.modes.mouseTracking = boolU8(val, 3)
 	case 1004:
 		s.modes.focusTracking = val
 	case 1005:
-		s.modes.mouseUTF8 = val
+		s.modes.mouseProtocol = boolU8(val, 1)
 	case 1006:
-		s.modes.mouseSGR = val
+		s.modes.mouseProtocol = boolU8(val, 2)
+	case 1015:
+		s.modes.mouseProtocol = boolU8(val, 3)
+	case 1016:
+		s.modes.mouseProtocol = boolU8(val, 4)
 	case 2004:
 		s.modes.bracketedPaste = val
 	case 47, 1047, 1049:
@@ -476,18 +480,12 @@ func (s *Screen) saveSingleMode(p int) {
 		s.savedModes.lnm = s.modes.lnm
 	case 25:
 		s.savedModes.dectcem = s.modes.dectcem
-	case 1000:
-		s.savedModes.mouseClick = s.modes.mouseClick
-	case 1002:
-		s.savedModes.mouseDrag = s.modes.mouseDrag
-	case 1003:
-		s.savedModes.mouseMotion = s.modes.mouseMotion
+	case 1000, 1002, 1003:
+		s.savedModes.mouseTracking = s.modes.mouseTracking
 	case 1004:
 		s.savedModes.focusTracking = s.modes.focusTracking
-	case 1005:
-		s.savedModes.mouseUTF8 = s.modes.mouseUTF8
-	case 1006:
-		s.savedModes.mouseSGR = s.modes.mouseSGR
+	case 1005, 1006, 1015, 1016:
+		s.savedModes.mouseProtocol = s.modes.mouseProtocol
 	case 2004:
 		s.savedModes.bracketedPaste = s.modes.bracketedPaste
 	}
@@ -549,4 +547,13 @@ func (s *Screen) clearTabStop(how int) {
 		}
 	}
 	s.bump()
+}
+
+// boolU8 returns v when a mode is being set, 0 when it is being reset (kitty's
+// MOUSE_MODE macro: attr = val ? value : 0).
+func boolU8(val bool, v uint8) uint8 {
+	if val {
+		return v
+	}
+	return 0
 }

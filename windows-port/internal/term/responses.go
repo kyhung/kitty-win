@@ -74,17 +74,42 @@ func (s *Screen) reportModeStatus(which int, priv bool) {
 		case 25:
 			ans = boolToMode(s.modes.dectcem)
 		case 1000:
-			ans = boolToMode(s.modes.mouseClick)
+			ans = 2
+			if s.modes.mouseTracking == 1 {
+				ans = 1
+			}
 		case 1002:
-			ans = boolToMode(s.modes.mouseDrag)
+			ans = 2
+			if s.modes.mouseTracking == 2 {
+				ans = 1
+			}
 		case 1003:
-			ans = boolToMode(s.modes.mouseMotion)
+			ans = 2
+			if s.modes.mouseTracking == 3 {
+				ans = 1
+			}
 		case 1004:
 			ans = boolToMode(s.modes.focusTracking)
 		case 1005:
-			ans = boolToMode(s.modes.mouseUTF8)
+			ans = 2
+			if s.modes.mouseProtocol == 1 {
+				ans = 1
+			}
 		case 1006:
-			ans = boolToMode(s.modes.mouseSGR)
+			ans = 2
+			if s.modes.mouseProtocol == 2 {
+				ans = 1
+			}
+		case 1015:
+			ans = 2
+			if s.modes.mouseProtocol == 3 {
+				ans = 1
+			}
+		case 1016:
+			ans = 2
+			if s.modes.mouseProtocol == 4 {
+				ans = 1
+			}
 		case 1049:
 			ans = boolToMode(s.onAlt)
 		case 2004:

@@ -60,6 +60,8 @@ type OSWindow struct {
 
 	// mouse
 	mouseDown   bool
+	mouseBtn    int    // the button currently held (0 left, 1 middle, 2 right)
+	mouseCell   [2]int // last reported cell, for motion de-duplication
 	tracking    bool
 	lastClickAt time.Time
 	clickCount  int
@@ -127,6 +129,8 @@ func newOSWindow(app *App, dir string, title string) (*OSWindow, error) {
 		frameless:    frameless,
 		dpi:          96,
 		blinkOn:      true,
+		mouseBtn:     -1,
+		mouseCell:    [2]int{-1, -1},
 		keyDown:      map[uint32]bool{},
 		paneRects:    map[int]paneRect{},
 		winID:        len(app.windows) + 1,

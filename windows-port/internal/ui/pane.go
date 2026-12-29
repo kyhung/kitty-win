@@ -1,6 +1,10 @@
 package ui
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -82,6 +86,11 @@ type ptyProc interface {
 
 // readLoop reads the child's output in a goroutine and hands it to the UI.
 func (p *Pane) readLoop() {
+	defer func() {
+		if r := recover(); r != nil {
+			crashLogFile(fmt.Sprintf("panic in pty readLoop (pane %d): %v\n%s", p.id, r, debug.Stack()))
+		}
+	}()
 	buf := make([]byte, 32*1024)
 	for {
 		n, err := p.proc.Read(buf)
@@ -370,4 +379,18 @@ func (p *Pane) selectLine(line int) {
 	if w := p.win.Load(); w != nil {
 		w.markDirty()
 	}
+}
+
+// crashLogFile appends a panic report to kittywin-crash.log next to the exe.
+func crashLogFile(msg string) {
+	dir := "."
+	if exe, err := os.Executable(); err == nil {
+		dir = filepath.Dir(exe)
+	}
+	f, err := os.OpenFile(filepath.Join(dir, "kittywin-crash.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	fmt.Fprintf(f, "=== %s ===\n%s\n", time.Now().Format(time.RFC3339), msg)
 }

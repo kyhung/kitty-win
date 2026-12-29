@@ -23,25 +23,22 @@ const (
 
 // modesSet holds the DEC private/non-private modes this screen tracks.
 type modesSet struct {
-	decckm           bool // 1  DECCKM
-	irm              bool // 4  IRM insert/replace
-	deccolm          bool // 3  DECCOLM
-	decscnm          bool // 5  DECSCNM
-	decom            bool // 6  DECOM origin
-	decaum           bool // 7  DECAWM auto-wrap
-	decarm           bool // 8  DECARM
-	controlCursorBln bool // 12 cursor blink
-	lnm              bool // 20 LNM
-	dectcem          bool // 25 DECTCEM cursor visible
-	deckpam          bool // 66 DECKPAM
-	mouseClick       bool // 1000
-	mouseDrag        bool // 1002
-	mouseMotion      bool // 1003
-	focusTracking    bool // 1004
-	mouseUTF8        bool // 1005
-	mouseSGR         bool // 1006
-	bracketedPaste   bool // 2004
-	decsace          bool // DECSACE (CSI * x 2), selective erase control
+	decckm           bool  // 1  DECCKM
+	irm              bool  // 4  IRM insert/replace
+	deccolm          bool  // 3  DECCOLM
+	decscnm          bool  // 5  DECSCNM
+	decom            bool  // 6  DECOM origin
+	decaum           bool  // 7  DECAWM auto-wrap
+	decarm           bool  // 8  DECARM
+	controlCursorBln bool  // 12 cursor blink
+	lnm              bool  // 20 LNM
+	dectcem          bool  // 25 DECTCEM cursor visible
+	deckpam          bool  // 66 DECKPAM
+	mouseTracking    uint8 // 0 none, 1 button (1000), 2 drag (1002), 3 any (1003)
+	focusTracking    bool  // 1004
+	mouseProtocol    uint8 // 0 default, 1 UTF8 (1005), 2 SGR (1006), 3 URXVT (1015), 4 SGR pixels (1016)
+	bracketedPaste   bool  // 2004
+	decsace          bool  // DECSACE (CSI * x 2), selective erase control
 }
 
 // savepoint is the state saved by DECSC / CSI s.
@@ -225,7 +222,16 @@ func (s *Screen) ModeFocusReporting() bool { return s.modes.focusTracking }
 
 // MouseMode reports the active mouse reporting modes.
 func (s *Screen) MouseMode() (click, drag, motion, sgr, utf8 bool) {
-	return s.modes.mouseClick, s.modes.mouseDrag, s.modes.mouseMotion, s.modes.mouseSGR, s.modes.mouseUTF8
+	lvl := s.modes.mouseTracking
+	return lvl >= 1, lvl >= 2, lvl >= 3, s.modes.mouseProtocol == 2, s.modes.mouseProtocol == 1
+}
+
+// MouseTracking returns the mouse tracking level (0 none, 1 button, 2 drag,
+// 3 any-event) and the reporting protocol (0 default, 1 UTF8, 2 SGR,
+// 3 URXVT, 4 SGR pixels), matching kitty's mouse_tracking_mode /
+// mouse_tracking_protocol.
+func (s *Screen) MouseTracking() (level, protocol uint8) {
+	return s.modes.mouseTracking, s.modes.mouseProtocol
 }
 
 // KeyFlags returns the active kitty keyboard protocol flags for the current

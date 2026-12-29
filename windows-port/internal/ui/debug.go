@@ -137,6 +137,8 @@ func debugCapture(w *OSWindow) {
 //
 //	vk <virtual-key-code> <mods-bitmask>   (Shift=1 Alt=2 Ctrl=4 Super=8)
 //	char <codepoint>
+//	mouse move|down|up <col> <row> [button]
+//	mouse wheel <col> <row> <steps>
 //
 // It lets key bindings be verified without an interactive desktop. The file is
 // consumed (deleted) after processing.
@@ -175,6 +177,48 @@ func debugInjectKeys(w *OSWindow) {
 			}
 			cp, _ := strconv.Atoi(f[1])
 			w.onChar(rune(cp))
+		case "mouse":
+			if len(f) < 4 {
+				continue
+			}
+			col, _ := strconv.Atoi(f[2])
+			row, _ := strconv.Atoi(f[3])
+			button := 0
+			if len(f) > 4 {
+				button, _ = strconv.Atoi(f[4])
+			}
+			w.debugMouse(f[1], col, row, button)
 		}
+	}
+}
+
+// debugMouse synthesises a mouse event at a cell of the active pane (used by
+// the kittywin.keys injector to test mouse reporting without a desktop).
+func (w *OSWindow) debugMouse(action string, col, row, button int) {
+	p := w.pane()
+	if p == nil {
+		return
+	}
+	r, ok := w.paneRects[p.id]
+	if !ok {
+		return
+	}
+	cw, ch, _ := w.ren.CellSize()
+	if cw <= 0 || ch <= 0 {
+		return
+	}
+	x := r.X + col*cw + cw/2
+	y := r.Y + row*ch + ch/2
+	lvl, proto := p.scr.MouseTracking()
+	dbg("debugMouse %s col=%d row=%d btn=%d -> x=%d y=%d rect=%+v level=%d proto=%d", action, col, row, button, x, y, r, lvl, proto)
+	switch action {
+	case "move":
+		w.onMouseMove(x, y, 0)
+	case "down":
+		w.onMouseDown(x, y, button, 0)
+	case "up":
+		w.onMouseUp(x, y, button, 0)
+	case "wheel":
+		w.onMouseWheel(x, y, button*120)
 	}
 }

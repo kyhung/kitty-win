@@ -9,7 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
+	"time"
 
 	"kittywin/internal/ui"
 )
@@ -38,6 +40,14 @@ Nothing is ever written to the registry or to the system directories.
 `
 
 func main() {
+	// A GUI-subsystem process has no visible stderr, so a panic would kill the
+	// window silently. Record it next to the executable for diagnosis.
+	defer func() {
+		if r := recover(); r != nil {
+			crashLog(fmt.Sprintf("panic in main: %v\n%s", r, debug.Stack()))
+			panic(r)
+		}
+	}()
 	// The whole UI (window proc, OpenGL context, rendering) runs on the main
 	// goroutine, which must stay on the same OS thread.
 	runtime.LockOSThread()
@@ -123,4 +133,18 @@ func main() {
 		WSL:        wsl,
 	})
 	os.Exit(code)
+}
+
+// crashLog appends a panic report to kittywin-crash.log next to the executable.
+func crashLog(msg string) {
+	dir := "."
+	if exe, err := os.Executable(); err == nil {
+		dir = filepath.Dir(exe)
+	}
+	f, err := os.OpenFile(filepath.Join(dir, "kittywin-crash.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	fmt.Fprintf(f, "=== %s ===\n%s\n", time.Now().Format(time.RFC3339), msg)
 }
