@@ -191,7 +191,9 @@ func (p *Pane) write(b []byte) {
 	if len(b) <= 16 {
 		dbg("write %q", string(b))
 	}
-	_, _ = p.proc.Write(b)
+	if n, err := p.proc.Write(b); err != nil {
+		dbg("write error (%d bytes): %v", n, err)
+	}
 	p.scrollOff = 0
 	p.lastAct = time.Now()
 }

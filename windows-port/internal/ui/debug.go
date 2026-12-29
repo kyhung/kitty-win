@@ -137,6 +137,7 @@ func debugCapture(w *OSWindow) {
 //
 //	vk <virtual-key-code> <mods-bitmask>   (Shift=1 Alt=2 Ctrl=4 Super=8)
 //	char <codepoint>
+//	postchar <codepoint>                  (a real WM_CHAR through the message loop)
 //	mouse move|down|up <col> <row> [button]
 //	mouse wheel <col> <row> <steps>
 //
@@ -177,6 +178,12 @@ func debugInjectKeys(w *OSWindow) {
 			}
 			cp, _ := strconv.Atoi(f[1])
 			w.onChar(rune(cp))
+		case "postchar":
+			if len(f) < 2 {
+				continue
+			}
+			cp, _ := strconv.Atoi(f[1])
+			pPostMessageW.Call(w.hwnd, wmChar, uintptr(cp), 0)
 		case "mouse":
 			if len(f) < 4 {
 				continue

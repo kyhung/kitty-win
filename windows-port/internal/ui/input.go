@@ -251,6 +251,15 @@ func (w *OSWindow) onKeyDownMods(wp, lp uintptr, sys bool, mods keys.Mods) bool 
 	charCount := 0
 	if special == 0 && len(text) > 0 {
 		charCount = len(utf16.Encode(text))
+	} else if special != 0 && isKeypadKey(special) {
+		// Keypad keys are encoded as special keys, but Windows still produces
+		// a WM_CHAR for their character when NumLock is on (VK_MULTIPLY ->
+		// '*', VK_NUMPAD5 -> '5'). The encoder already covers the character
+		// (legacy mode) or sends a kitty escape sequence, so swallow the
+		// WM_CHAR copy rather than emitting the character twice.
+		if t2, _, _, _ := w.translateKey(vk, scan, mods); len(t2) > 0 {
+			charCount = len(utf16.Encode(t2))
+		}
 	}
 	// AltGr produces ctrl+alt with a real character: treat as text
 	if mods&keys.Ctrl != 0 && mods&keys.Alt != 0 && len(text) > 0 && special == 0 {
@@ -697,4 +706,18 @@ func (w *OSWindow) pasteText(p *Pane, text string) {
 	} else {
 		p.writeString(text)
 	}
+}
+
+// isKeypadKey reports whether a special key is a numeric keypad key that
+// Windows may also translate into a character (WM_CHAR).
+func isKeypadKey(special uint32) bool {
+	switch special {
+	case keys.KeyKP0, keys.KeyKP1, keys.KeyKP2, keys.KeyKP3, keys.KeyKP4,
+		keys.KeyKP5, keys.KeyKP6, keys.KeyKP7, keys.KeyKP8, keys.KeyKP9,
+		keys.KeyKPDecimal, keys.KeyKPDivide, keys.KeyKPMultiply,
+		keys.KeyKPSubtract, keys.KeyKPAdd, keys.KeyKPEnter,
+		keys.KeyKPSeparator:
+		return true
+	}
+	return false
 }
